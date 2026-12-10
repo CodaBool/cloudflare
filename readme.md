@@ -5,7 +5,6 @@
 
 ### 2026
 - desire-selection: select TTRPG player character desires from Good Society RPG
-- lily-and-fang: live two-person yes/no/maybe kink & trope survey, vampire themed, with websocket rooms
 - liminal-cockpit: tools for running Liminal Horror
 - mosh-cockpit: a cockpit for running Mothership
 - one-year-to-descend: cheatsheet site for the One Year to Descend Mothership module
