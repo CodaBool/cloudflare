@@ -221,3 +221,6 @@ section.sec { margin-bottom: 22px; padding: 18px 18px 8px; scroll-margin-top: 13
   .people { order: 3; flex-basis: 100%; justify-content: flex-start; }
   .item .theirs { min-width: 0; }
 }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0 18px; }
+.pager .btn { max-width: 42%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pager .btn:disabled { visibility: hidden; }

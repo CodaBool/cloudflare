@@ -25,6 +25,7 @@ const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ITEMS = [];
 SECTIONS.forEach((s, si) => s.items.forEach((name) => ITEMS.push({ name, si, i: ITEMS.length })));
 const TOTAL = ITEMS.length;
+const BY_SECTION = SECTIONS.map((_, si) => ITEMS.filter((it) => it.si === si));
 
 const app = document.getElementById("app");
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -128,6 +129,7 @@ class Room {
     this.me = null;
     this.pending = new Map(); // changes made while disconnected
     this.filter = "all";
+    this.page = Math.min(SECTIONS.length - 1, Math.max(0, store.get("page") ?? 0)); // one section per page keeps the DOM small
     this.veil = store.get("veil") ?? false;
     this.retry = 0;
     this.closed = false;
@@ -240,14 +242,7 @@ class Room {
       </div>
       <div class="row" style="justify-content:center;margin-top:6px"><button class="link" id="leave">leave this room</button></div>`;
     app.onclick = (e) => this.onClick(e);
-    app.querySelector("#veil").onchange = (e) => { this.veil = e.target.checked; store.set("veil", this.veil); ITEMS.forEach((it) => this.paintItem(it.i)); };
-    const chips = [...app.querySelectorAll("#jumps .chip")];
-    this.obs = new IntersectionObserver((entries) => entries.forEach((en) => {
-      if (!en.isIntersecting) return;
-      const si = en.target.dataset.si;
-      chips.forEach((c) => c.classList.toggle("on", c.dataset.jump === si));
-      chips[si]?.scrollIntoView({ block: "nearest", inline: "center" });
-    }), { rootMargin: "-40% 0px -55% 0px" });
+    app.querySelector("#veil").onchange = (e) => { this.veil = e.target.checked; store.set("veil", this.veil); ITEMS.forEach((it) => it.si === this.page && this.paintItem(it.i)); };
   }
 
   onClick(e) {
@@ -255,12 +250,7 @@ class Room {
     if (!b) return;
     const seg = b.closest(".seg");
     if (seg) return this.answer(+seg.dataset.i, +b.dataset.v);
-    if (b.dataset.jump) {
-      const el = document.getElementById("sec-" + b.dataset.jump);
-      if (!el) { this.filter = "all"; this.renderAll(); }
-      document.getElementById("sec-" + b.dataset.jump)?.scrollIntoView({ behavior: "smooth" });
-      return;
-    }
+    if (b.dataset.jump) return this.goPage(+b.dataset.jump);
     if (b.dataset.f) { this.filter = b.dataset.f; this.renderAll(); return; }
     if (b.id === "invite" || b.id === "copy-code") return copy(roomLink(this.code), "Invite link copied");
     if (b.id === "leave") {
@@ -287,6 +277,13 @@ class Room {
     return list;
   }
 
+  goPage(n) {
+    this.page = Math.min(SECTIONS.length - 1, Math.max(0, n));
+    store.set("page", this.page);
+    this.renderAll();
+    window.scrollTo({ top: 0 });
+  }
+
   renderAll() {
     const fs = this.filters();
     const f = fs.find((x) => x.id === this.filter) || fs[0];
@@ -296,24 +293,29 @@ class Room {
 
     const them = this.partner;
     const list = app.querySelector("#list");
-    this.obs.disconnect();
-    const html = SECTIONS.map((s, si) => {
-      const rows = ITEMS.filter((it) => it.si === si && f.test(it.i));
-      if (!rows.length) return "";
-      return `
-        <section class="card sec" id="sec-${si}" data-si="${si}">
-          <div class="sec-head"><h3>${esc(s.section)}</h3><span class="count" data-count="${si}"></span>
-            ${f.id === "all" || f.id === "todo" ? `<button class="link" data-fill="${si}">mark my unanswered as no</button>` : ""}</div>
-          ${rows.map((it) => `
-            <div class="item" data-row="${it.i}">
-              <span class="name">${esc(it.name)}</span>
-              <span class="mine">${avHTML(this.profile.av, true)}<span class="seg" data-i="${it.i}"><button class="y" data-v="${Y}">Yes</button><button class="m" data-v="${M}">Maybe</button><button class="n" data-v="${N}">No</button></span></span>
-              <span class="theirs">${them ? `${avHTML(them.av, true)}<span class="tag u" data-them="${it.i}">—</span>` : `<span class="av sm ghost">?</span><span class="tag u">waiting</span>`}</span>
-            </div>`).join("")}
-        </section>`;
-    }).join("");
-    list.innerHTML = html || `<div class="card empty">${f.id === "todo" ? "You've answered everything. 🩸" : "Nothing here yet."}</div>`;
-    list.querySelectorAll("section.sec").forEach((s) => this.obs.observe(s));
+    const si = this.page, sec = SECTIONS[si];
+    const rows = ITEMS.filter((it) => it.si === si && f.test(it.i));
+    const pager = `
+      <div class="pager">
+        <button class="btn ghost small" data-jump="${si - 1}" ${si === 0 ? "disabled" : ""}>&larr; ${si > 0 ? esc(SECTIONS[si - 1].section) : ""}</button>
+        <span class="count">${si + 1} / ${SECTIONS.length}</span>
+        <button class="btn ${si < SECTIONS.length - 1 ? "" : "ghost"} small" data-jump="${si + 1}" ${si === SECTIONS.length - 1 ? "disabled" : ""}>${si < SECTIONS.length - 1 ? esc(SECTIONS[si + 1].section) : ""} &rarr;</button>
+      </div>`;
+    list.innerHTML = `
+      <section class="card sec" id="sec-${si}">
+        <div class="sec-head"><h3>${esc(sec.section)}</h3><span class="count" data-count="${si}"></span>
+          ${f.id === "all" || f.id === "todo" ? `<button class="link" data-fill="${si}">mark my unanswered as no</button>` : ""}</div>
+        ${rows.map((it) => `
+          <div class="item" data-row="${it.i}">
+            <span class="name">${esc(it.name)}</span>
+            <span class="mine">${avHTML(this.profile.av, true)}<span class="seg" data-i="${it.i}"><button class="y" data-v="${Y}">Yes</button><button class="m" data-v="${M}">Maybe</button><button class="n" data-v="${N}">No</button></span></span>
+            <span class="theirs">${them ? `${avHTML(them.av, true)}<span class="tag u" data-them="${it.i}">—</span>` : `<span class="av sm ghost">?</span><span class="tag u">waiting</span>`}</span>
+          </div>`).join("") || `<div class="empty">${f.id === "todo" ? "You've answered everything in this section. 🩸" : "Nothing in this section."}</div>`}
+      </section>
+      ${pager}`;
+    const chips = [...app.querySelectorAll("#jumps .chip")];
+    chips.forEach((c) => c.classList.toggle("on", +c.dataset.jump === si));
+    chips[si]?.scrollIntoView({ block: "nearest", inline: "center" });
     list.querySelectorAll("[data-fill]").forEach((btn) => btn.onclick = () => {
       const me = this.mine;
       if (!me) return;
@@ -322,7 +324,7 @@ class Room {
       this.paintMeta();
       if (!this.send({ t: "set", c })) c.forEach(([i, v]) => this.pending.set(i, v));
     });
-    ITEMS.forEach((it) => this.paintItem(it.i));
+    rows.forEach((it) => this.paintItem(it.i));
     this.paintMeta();
   }
 
@@ -359,7 +361,7 @@ class Room {
     SECTIONS.forEach((s, si) => {
       const el = app.querySelector(`[data-count="${si}"]`);
       if (!el) return;
-      const its = ITEMS.filter((it) => it.si === si);
+      const its = BY_SECTION[si];
       el.textContent = `${its.filter((it) => (me?.ans[it.i] ?? U) !== U).length}/${its.length}`;
       app.querySelector(`[data-jump="${si}"]`)?.classList.toggle("done", its.every((it) => (me?.ans[it.i] ?? U) !== U));
     });
