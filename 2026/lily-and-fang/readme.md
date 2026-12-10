@@ -1,0 +1,2 @@
+# lily-and-fang
+Live two-person yes/no/maybe kink & trope survey with a vampire theme. One Durable Object per 6-character room code holds both players' answers and relays changes over WebSockets (hibernation API). A room is erased 30 days after its last change. Answers are stored by their position in `site/data.js`, so only append to it: reordering or deleting items puts saved answers on the wrong items.

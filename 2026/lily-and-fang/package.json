@@ -1,0 +1,11 @@
+{
+  "name": "lily-and-fang",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev"
+  },
+  "type": "module",
+  "devDependencies": {
+    "wrangler": "^4.156.1"
+  }
+}
