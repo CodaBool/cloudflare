@@ -130,6 +130,7 @@ class Room {
     this.me = null;
     this.pending = new Map(); // changes made while disconnected
     this.filter = "all";
+    this.view = "survey"; // or "results"
     this.page = Math.min(SECTIONS.length - 1, Math.max(0, store.get("page") ?? 0)); // one section per page keeps the DOM small
     this.veil = store.get("veil") ?? false;
     this.retry = 0;
@@ -174,6 +175,7 @@ class Room {
     clearInterval(this.ping);
     this.ws?.close();
     app.onclick = null;
+    app.classList.remove("results-view");
   }
 
   send(msg) {
@@ -204,7 +206,8 @@ class Room {
       const before = new Set(p.fav);
       p.fav = msg.fav;
       new Set([...before, ...p.fav]).forEach((i) => this.paintItem(i));
-      return this.paintMeta();
+      this.paintMeta();
+      return this.refreshResults();
     }
     if (msg.t === "set") {
       const p = this.players.find((x) => x.id === msg.id);
@@ -215,6 +218,7 @@ class Room {
         this.paintItem(i);
       }
       this.paintMeta();
+      this.refreshResults();
     }
   }
 
@@ -252,6 +256,7 @@ class Room {
         <div class="bar-top">
           <button class="room-code" id="copy-code" title="Copy invite link"><span class="status connecting" id="status"></span>Room <b>${this.code}</b></button>
           <div class="people" id="people"></div>
+          <button class="btn small ghost" id="results">Results</button>
           <button class="btn small" id="invite">Invite</button>
         </div>
         <div class="progress"><div id="prog-me"></div><div id="prog-them"></div></div>
@@ -259,7 +264,7 @@ class Room {
         <div class="chips" id="jumps">${SECTIONS.map((s, si) => `<button class="chip" data-jump="${si}">${esc(s.section)}</button>`).join("")}</div>
       </div>
       <div id="list"><div class="card empty">Opening the crypt…</div></div>
-      <div class="row" style="justify-content:center;margin-top:10px">
+      <div class="row veil-row" style="justify-content:center;margin-top:10px">
         <label class="veil"><input type="checkbox" id="veil" ${this.veil ? "checked" : ""}> Veil my partner's answer until I've given mine</label>
       </div>
       <div class="row" style="justify-content:center;margin-top:6px"><button class="link" id="leave">leave this room</button></div>`;
@@ -275,6 +280,13 @@ class Room {
     if (seg) return this.answer(+seg.dataset.i, +b.dataset.v);
     if (b.dataset.jump) return this.goPage(+b.dataset.jump);
     if (b.dataset.f) { this.filter = b.dataset.f; this.renderAll(); return; }
+    if (b.id === "results" || b.id === "back") {
+      this.view = this.view === "results" ? "survey" : "results";
+      this.renderAll();
+      window.scrollTo({ top: 0 });
+      return;
+    }
+    if (b.id === "copy-summary") return copy(this.summaryText(), "Summary copied");
     if (b.id === "invite" || b.id === "copy-code") return copy(roomLink(this.code), "Invite link copied");
     if (b.id === "leave") {
       this.close();
@@ -308,7 +320,122 @@ class Room {
     window.scrollTo({ top: 0 });
   }
 
+  refreshResults() {
+    if (this.view !== "results") return;
+    clearTimeout(this.resultsTimer);
+    this.resultsTimer = setTimeout(() => this.view === "results" && this.renderResults(), 300);
+  }
+
+  // every item sorted into one bucket, across all sections
+  groups() {
+    const me = this.mine, them = this.partner;
+    const pos = (v) => v === Y || v === M;
+    const g = { both: [], open: [], talk: [], no: [], pending: [] };
+    for (const it of ITEMS) {
+      const x = me.ans[it.i], y = them.ans[it.i];
+      if (x === U || y === U) g.pending.push(it);
+      else if (x === Y && y === Y) g.both.push(it);
+      else if (pos(x) && pos(y)) g.open.push(it);
+      else if (x === N && y === N) g.no.push(it);
+      else g.talk.push(it);
+    }
+    const answered = TOTAL - g.pending.length;
+    g.agree = answered ? Math.round(((g.both.length + g.open.length + g.no.length) / answered) * 100) : 0;
+    return g;
+  }
+
+  renderResults() {
+    app.classList.add("results-view");
+    const btn = app.querySelector("#results");
+    if (btn) btn.textContent = "Questions";
+    const list = app.querySelector("#list");
+    const me = this.mine, them = this.partner;
+    if (!me || !them) {
+      list.innerHTML = `<div class="card empty" style="text-align:center">The results appear once your partner has joined the room.<div class="row" style="justify-content:center"><button class="btn ghost small" id="back">&larr; Back to questions</button></div></div>`;
+      return;
+    }
+    const g = this.groups();
+    const tag = (p, v) => `<span class="ans">${avHTML(p.av, true)}<span class="tag ${CLS[v]}">${LABEL[v]}</span></span>`;
+    const starOf = (i) => (me.fav.includes(i) ? "★" : "") + (them.fav.includes(i) ? `<span class="their-star on">★</span>` : "");
+    const bySection = (items, pill) => {
+      if (!items.length) return `<div class="empty">Nothing here yet.</div>`;
+      return SECTIONS.map((s, si) => {
+        const its = items.filter((it) => it.si === si);
+        return its.length ? `<div class="rgroup"><h4>${esc(s.section)}</h4><div class="pills">${its.map(pill).join("")}</div></div>` : "";
+      }).join("");
+    };
+    const plain = (it) => `<span class="pill">${starOf(it.i) ? `<span class="pstar">${starOf(it.i)}</span>` : ""}${esc(it.name)}</span>`;
+    const maybePill = (it) => {
+      const who = [me, them].filter((p) => p.ans[it.i] === M).map((p) => avatar(p.av).emoji).join("");
+      return `<span class="pill">${starOf(it.i) ? `<span class="pstar">${starOf(it.i)}</span>` : ""}${esc(it.name)} <small title="said maybe">${who}?</small></span>`;
+    };
+    const favCol = (p, other) => {
+      const favs = ITEMS.filter((it) => p.fav.includes(it.i));
+      return `<div class="favcol">
+        <h4>${avHTML(p.av, true)} ${esc(p.nick)}'s favorites</h4>
+        ${favs.length ? favs.map((it) => `
+          <div class="favrow ${other.fav.includes(it.i) ? "mutual" : ""}">
+            <span class="name">★ ${esc(it.name)}<small>${esc(SECTIONS[it.si].section)}${other.fav.includes(it.i) ? " · starred by both" : ""}</small></span>
+            ${tag(other, other.ans[it.i])}
+          </div>`).join("") : `<div class="empty">No stars yet.</div>`}
+      </div>`;
+    };
+    const tile = (n, label, cls = "") => `<div class="tile ${cls}"><b>${n}</b><span>${label}</span></div>`;
+
+    list.innerHTML = `
+      <div class="card results-hero">
+        <div class="pair">
+          <span class="p">${avHTML(me.av)} ${esc(me.nick)}</span>
+          <span class="heart">♥</span>
+          <span class="p">${esc(them.nick)} ${avHTML(them.av)}</span>
+        </div>
+        <div class="agree"><b>${g.agree}%</b><span>in agreement</span></div>
+        <p class="tip" style="text-align:center;margin-top:0">counting the ${TOTAL - g.pending.length} items you've both answered${g.pending.length ? `, with ${g.pending.length} still waiting on one of you` : ""}</p>
+        <div class="tiles">
+          ${tile(g.both.length, "♥ Both yes", "y")}${tile(g.open.length, "Yes &amp; maybe", "m")}${tile(g.talk.length, "Mismatched", "t")}${tile(g.no.length, "Both no", "n")}
+        </div>
+        <div class="row" style="justify-content:center">
+          <button class="btn small" id="copy-summary">Copy summary</button>
+          <button class="btn ghost small" id="back">&larr; Back to questions</button>
+        </div>
+      </div>
+      <section class="card sec"><div class="sec-head"><h3>★ Favorites</h3></div>
+        <div class="favcols">${favCol(me, them)}${favCol(them, me)}</div></section>
+      <section class="card sec"><div class="sec-head"><h3>♥ You both said yes</h3><span class="count">${g.both.length}</span></div>${bySection(g.both, plain)}</section>
+      <section class="card sec"><div class="sec-head"><h3>Yes &amp; maybe</h3><span class="count">${g.open.length}</span></div>
+        <p class="tip" style="margin-top:0">At least one of you said maybe. The avatar shows who.</p>${bySection(g.open, maybePill)}</section>
+      <section class="card sec"><div class="sec-head"><h3>Worth a talk</h3><span class="count">${g.talk.length}</span></div>
+        <p class="tip" style="margin-top:0">One of you is into it, the other said no.</p>
+        ${g.talk.length ? g.talk.map((it) => `<div class="item"><span class="name">${esc(it.name)}<small class="sec-name">${esc(SECTIONS[it.si].section)}</small></span>${tag(me, me.ans[it.i])}${tag(them, them.ans[it.i])}</div>`).join("") : `<div class="empty">No mismatches yet.</div>`}</section>
+      <section class="card sec"><details><summary><h3>Both said no</h3><span class="count">${g.no.length}</span></summary>${bySection(g.no, plain)}</details></section>
+      <div class="row" style="justify-content:center"><button class="btn ghost small" id="back">&larr; Back to questions</button></div>`;
+  }
+
+  summaryText() {
+    const me = this.mine, them = this.partner;
+    if (!me || !them) return "";
+    const g = this.groups();
+    const em = (p) => avatar(p.av).emoji;
+    const lines = [`Lily & Fang: ${me.nick} ${em(me)} & ${them.nick} ${em(them)}`, `${g.agree}% in agreement`, ""];
+    for (const p of [me, them]) {
+      const favs = ITEMS.filter((it) => p.fav.includes(it.i)).map((it) => it.name);
+      lines.push(`★ ${p.nick}'s favorites: ${favs.length ? favs.join(", ") : "none"}`);
+    }
+    const block = (title, items, fmt = (it) => it.name) => {
+      lines.push("", `${title} (${items.length})`);
+      items.forEach((it) => lines.push("- " + fmt(it)));
+    };
+    block("♥ Both yes", g.both);
+    block("Yes & maybe", g.open, (it) => `${it.name} (${me.nick}: ${LABEL[me.ans[it.i]]}, ${them.nick}: ${LABEL[them.ans[it.i]]})`);
+    block("Worth a talk", g.talk, (it) => `${it.name} (${me.nick}: ${LABEL[me.ans[it.i]]}, ${them.nick}: ${LABEL[them.ans[it.i]]})`);
+    return lines.join("\n");
+  }
+
   renderAll() {
+    if (this.view === "results") return this.renderResults();
+    app.classList.remove("results-view");
+    const rb = app.querySelector("#results");
+    if (rb) rb.textContent = "Results";
     const fs = this.filters();
     const f = fs.find((x) => x.id === this.filter) || fs[0];
     this.filter = f.id;
