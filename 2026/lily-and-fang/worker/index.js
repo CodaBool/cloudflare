@@ -2,6 +2,8 @@ import { DurableObject } from "cloudflare:workers"
 import { SECTIONS } from "../site/data.js"
 
 const TOTAL = SECTIONS.reduce((n, s) => n + s.items.length, 0)
+const SECTION_OF = SECTIONS.flatMap((s, si) => s.items.map(() => si))
+const MAX_FAVS = 2 // starred favorites per section, per player
 const CODE = /^[A-HJ-NP-Z2-9]{6}$/ // no I, O, 0, 1
 const AVATARS = ["rabbit", "wolf", "bat", "cat", "fox", "snake", "raven", "moth", "spider", "rose"]
 const EXPIRE_MS = 30 * 24 * 60 * 60 * 1000 // rooms are wiped 30 days after their last change
@@ -48,7 +50,7 @@ export class Room extends DurableObject {
 
   state(exclude) {
     const on = this.online(exclude)
-    return { t: "state", total: TOTAL, players: this.players.map((p) => ({ ...p, online: on.has(p.id) })) }
+    return { t: "state", total: TOTAL, players: this.players.map((p) => ({ ...p, fav: p.fav || [], online: on.has(p.id) })) }
   }
 
   broadcast(msg) {
@@ -88,12 +90,13 @@ export class Room extends DurableObject {
       const other = this.players.find((x) => x !== p)
       if (other && other.av === av) return ws.send(JSON.stringify({ t: "error", error: `${other.nick} already chose that familiar.`, taken: av }))
       if (!p) {
-        p = { id, nick, av, ans: new Array(TOTAL).fill(0) }
+        p = { id, nick, av, ans: new Array(TOTAL).fill(0), fav: [] }
         this.players.push(p)
       }
       p.id = id
       p.nick = nick
       p.av = av
+      p.fav ||= []
       if (p.ans.length < TOTAL) p.ans = p.ans.concat(new Array(TOTAL - p.ans.length).fill(0))
       ws.serializeAttachment({ id })
       await this.persist()
@@ -119,6 +122,22 @@ export class Room extends DurableObject {
       if (!ok.length) return
       await this.persist()
       return this.broadcast({ t: "set", id: p.id, c: ok })
+    }
+
+    if (msg.t === "fav") {
+      const i = msg.i
+      if (!Number.isInteger(i) || i < 0 || i >= TOTAL) return
+      const has = p.fav.includes(i)
+      if (msg.on && !has) {
+        if (p.fav.filter((x) => SECTION_OF[x] === SECTION_OF[i]).length >= MAX_FAVS) {
+          return ws.send(JSON.stringify({ t: "fav", id: p.id, fav: p.fav }))
+        }
+        p.fav.push(i)
+      } else if (!msg.on && has) {
+        p.fav = p.fav.filter((x) => x !== i)
+      } else return
+      await this.persist()
+      return this.broadcast({ t: "fav", id: p.id, fav: p.fav })
     }
   }
 

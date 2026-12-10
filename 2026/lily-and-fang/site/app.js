@@ -25,6 +25,7 @@ const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ITEMS = [];
 SECTIONS.forEach((s, si) => s.items.forEach((name) => ITEMS.push({ name, si, i: ITEMS.length })));
 const TOTAL = ITEMS.length;
+const MAX_FAVS = 2;
 const BY_SECTION = SECTIONS.map((_, si) => ITEMS.filter((it) => it.si === si));
 
 const app = document.getElementById("app");
@@ -189,12 +190,21 @@ class Room {
     if (msg.t === "you") { this.joined = true; this.setStatus("online"); return; }
     if (msg.t === "state") {
       this.players = msg.players;
+      this.players.forEach((p) => (p.fav ||= []));
       const me = this.mine;
       if (me && this.pending.size) {
         for (const [i, v] of this.pending) me.ans[i] = v;
         this.send({ t: "set", c: [...this.pending] }) && this.pending.clear();
       }
       return this.renderAll();
+    }
+    if (msg.t === "fav") {
+      const p = this.players.find((x) => x.id === msg.id);
+      if (!p) return;
+      const before = new Set(p.fav);
+      p.fav = msg.fav;
+      new Set([...before, ...p.fav]).forEach((i) => this.paintItem(i));
+      return this.paintMeta();
     }
     if (msg.t === "set") {
       const p = this.players.find((x) => x.id === msg.id);
@@ -206,6 +216,18 @@ class Room {
       }
       this.paintMeta();
     }
+  }
+
+  star(i) {
+    const me = this.mine;
+    if (!me) return;
+    const on = !me.fav.includes(i);
+    const si = ITEMS[i].si;
+    if (on && me.fav.filter((x) => ITEMS[x].si === si).length >= MAX_FAVS) return toast(`Only ${MAX_FAVS} favorites per page. Unstar one first.`);
+    if (!this.send({ t: "fav", i, on })) return toast("Reconnecting… try again in a moment");
+    me.fav = on ? [...me.fav, i] : me.fav.filter((x) => x !== i);
+    this.paintItem(i);
+    this.paintMeta();
   }
 
   answer(i, v) {
@@ -248,6 +270,7 @@ class Room {
   onClick(e) {
     const b = e.target.closest("button");
     if (!b) return;
+    if (b.dataset.star) return this.star(+b.dataset.star);
     const seg = b.closest(".seg");
     if (seg) return this.answer(+seg.dataset.i, +b.dataset.v);
     if (b.dataset.jump) return this.goPage(+b.dataset.jump);
@@ -267,6 +290,7 @@ class Room {
     const list = [
       { id: "all", label: "Everything", test: () => true },
       { id: "todo", label: "I haven't answered", test: (i) => a(i) === U },
+      { id: "fav", label: "★ Favorites", test: (i) => !!(me?.fav.includes(i) || them?.fav.includes(i)) },
     ];
     if (them) list.push(
       { id: "both", label: "♥ Both yes", test: (i) => a(i) === Y && b(i) === Y },
@@ -303,13 +327,14 @@ class Room {
       </div>`;
     list.innerHTML = `
       <section class="card sec" id="sec-${si}">
-        <div class="sec-head"><h3>${esc(sec.section)}</h3><span class="count" data-count="${si}"></span>
+        <div class="sec-head"><h3>${esc(sec.section)}</h3><span class="count" data-count="${si}"></span><span class="count favs" data-favs="${si}"></span>
           ${f.id === "all" || f.id === "todo" ? `<button class="link" data-fill="${si}">mark my unanswered as no</button>` : ""}</div>
         ${rows.map((it) => `
           <div class="item" data-row="${it.i}">
+            <button class="star" data-star="${it.i}" title="Star as a favorite (up to ${MAX_FAVS} per page)">☆</button>
             <span class="name">${esc(it.name)}</span>
             <span class="mine">${avHTML(this.profile.av, true)}<span class="seg" data-i="${it.i}"><button class="y" data-v="${Y}">Yes</button><button class="m" data-v="${M}">Maybe</button><button class="n" data-v="${N}">No</button></span></span>
-            <span class="theirs">${them ? `${avHTML(them.av, true)}<span class="tag u" data-them="${it.i}">—</span>` : `<span class="av sm ghost">?</span><span class="tag u">waiting</span>`}</span>
+            <span class="theirs">${them ? `${avHTML(them.av, true)}<span class="tag u" data-them="${it.i}">—</span><span class="their-star" data-their-star="${it.i}" title="${esc(them.nick)}'s favorite">★</span>` : `<span class="av sm ghost">?</span><span class="tag u">waiting</span>`}</span>
           </div>`).join("") || `<div class="empty">${f.id === "todo" ? "You've answered everything in this section. 🩸" : "Nothing in this section."}</div>`}
       </section>
       ${pager}`;
@@ -342,6 +367,13 @@ class Room {
       tag.textContent = veiled ? "answered" : LABEL[v];
     }
     row.classList.toggle("match", mine === Y && them?.ans[i] === Y);
+    const myFav = !!this.mine?.fav.includes(i);
+    const theirFav = !!them?.fav.includes(i) && !(this.veil && mine === U);
+    const star = row.querySelector("[data-star]");
+    star.textContent = myFav ? "★" : "☆";
+    star.classList.toggle("on", myFav);
+    row.querySelector("[data-their-star]")?.classList.toggle("on", theirFav);
+    row.classList.toggle("fav-both", myFav && theirFav);
   }
 
   paintMeta() {
@@ -363,6 +395,8 @@ class Room {
       if (!el) return;
       const its = BY_SECTION[si];
       el.textContent = `${its.filter((it) => (me?.ans[it.i] ?? U) !== U).length}/${its.length}`;
+      const fe = app.querySelector(`[data-favs="${si}"]`);
+      if (fe) fe.textContent = `★ ${(me?.fav || []).filter((x) => ITEMS[x].si === si).length}/${MAX_FAVS}`;
       app.querySelector(`[data-jump="${si}"]`)?.classList.toggle("done", its.every((it) => (me?.ans[it.i] ?? U) !== U));
     });
   }

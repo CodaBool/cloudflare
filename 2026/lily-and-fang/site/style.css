@@ -224,3 +224,14 @@ section.sec { margin-bottom: 22px; padding: 18px 18px 8px; scroll-margin-top: 13
 .pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0 18px; }
 .pager .btn { max-width: 42%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pager .btn:disabled { visibility: hidden; }
+.star {
+  flex: none; background: none; border: 0; cursor: pointer; padding: 0 2px; width: 26px;
+  font-size: 22px; line-height: 1; color: rgba(201, 164, 106, .45); transition: transform .12s, color .12s;
+}
+.star:hover { color: var(--gold); transform: scale(1.15); }
+.star.on { color: var(--gold); text-shadow: 0 0 10px rgba(201, 164, 106, .7); }
+.their-star { font-size: 16px; color: var(--maybe); visibility: hidden; text-shadow: 0 0 8px rgba(162, 106, 209, .7); }
+.their-star.on { visibility: visible; }
+.count.favs { color: var(--gold); }
+.item.fav-both { background: linear-gradient(90deg, transparent, rgba(201, 164, 106, .14), transparent); }
+@media (max-width: 600px) { .item .name { flex-basis: calc(100% - 34px); } }
